@@ -319,9 +319,6 @@ td.cel .aviso{display:flex;justify-content:center;align-items:center;
   min-height:20px;margin-bottom:7px}
 td.cel .stp{margin:0 auto}
 td.cel.no .stp{opacity:.5}
-/* En preventa no hay tope de stock, asi que la fila no se atenua:
-   todas las lineas del modelo se ven igual. */
-td.cel.no:has(.stk.pv) .stp{opacity:1}
 tr.flash td{animation:flash 1.8s ease}
 @keyframes flash{0%,60%{background:#FFF3C4}100%{background:transparent}}
 td.tt{font-family:'Instrument Sans';font-weight:600;font-size:14px;background:#F7F7F4}
@@ -351,6 +348,7 @@ tfoot td.l{text-align:left;font-size:10px;letter-spacing:.12em;text-transform:up
 .kpi .k{font:500 9.5px/1 'Instrument Sans';letter-spacing:.12em;text-transform:uppercase;color:var(--mute)}
 .kpi .v{font-family:'Instrument Sans';font-weight:600;font-size:21px;margin-top:9px}
 .kpi .v.e{color:var(--ember)} .kpi .v.t{color:var(--teal)}
+.kpi .s{font:500 10px/1.4 'Instrument Sans';color:var(--mute);margin-top:5px}
 .panel{background:var(--card);border:1px solid var(--line);overflow-x:auto}
 .panel table{min-width:0}
 .panel td{text-align:left;padding:11px 14px;border-bottom:1px solid var(--line-2)}
@@ -1732,7 +1730,7 @@ const FIREBASE = {
 
 /* Versión del portal. El archivo v.txt del servidor tiene este mismo
    valor: si no coinciden, esta pestaña está corriendo código viejo. */
-const VERSION='2026-12-01a';
+const VERSION='2026-12-15a';
 let CFG=null, SYNC={estado:'local', ts:null, cola:null, causa:''};
 /* Prioridad: lo que se haya configurado desde la app manda sobre lo de fábrica */
 try{ CFG=JSON.parse(localStorage.getItem(LS+'-cfg')||'null'); }catch(e){}
@@ -2222,8 +2220,7 @@ function vCatalogo(){
     const pr=promosDe(ms);
     const mx=pr.length?Math.max(...pr.map(p=>p.pct)):0;
     return `<button class="cat" onclick="abrirCat('${c.id}')">
-      ${c.id==='bolsos'?`<span class="cq pv">Pre venta</span>`
-        :mx?`<span class="cq promo">−${mx}%</span>`:q?`<span class="cq">${q} u.</span>`:''}
+      ${mx?`<span class="cq promo">−${mx}%</span>`:q?`<span class="cq">${q} u.</span>`:''}
       <span class="fig"><img src="${px(c.img,800)}" alt="${c.nombre}" loading="lazy" onload="encuadre(this)" onerror="fotoFalla(this,'${c.nombre}')"></span>
       <span class="ov"><span class="cn">${c.nombre}</span></span>
     </button>`}).join('')}</div>`;
@@ -2249,8 +2246,7 @@ function vSubcategorias(){
     const pr=promosDe(ms);
     const mx=pr.length?Math.max(...pr.map(p=>p.pct)):0;
     return `<button class="cat" onclick="abrirSub(${JSON.stringify(sc).replace(/"/g,'&quot;')})">
-      ${c.id==='bolsos'?`<span class="cq pv">Pre venta</span>`
-        :mx?`<span class="cq promo">−${mx}%</span>`:q?`<span class="cq">${q} u.</span>`:''}
+      ${mx?`<span class="cq promo">−${mx}%</span>`:q?`<span class="cq">${q} u.</span>`:''}
       <span class="fig"><img src="${px(ms[0].filas[0].img,640)}" alt="${esc(sc)}" loading="lazy" onload="encuadre(this)" onerror="fotoFalla(this,'${esc(sc)}')"></span>
       <span class="ov"><span class="cn">${sc}</span>${NOTA[sc]?`<span class="cnota">${NOTA[sc]}</span>`:''}</span>
     </button>`}).join('')}</div>`;
@@ -2319,7 +2315,7 @@ function listaPlana(ms){
       <td class="l">${f.n}</td>
       <td class="c">${t}</td>
       <td class="l m">${f.sku}</td>
-      <td class="c">${porEncargo(m)?`<span class="stk pv">Pre venta</span>`:(st===0?`<span class="stk no">Sin stock</span>`:'')}</td>
+      <td class="c">${porEncargo(m)?'':(st===0?`<span class="stk no">Sin stock</span>`:'')}</td>
       <td class="n"><span class="${pr?'pr-of':''}">${money(pmay(f))}</span></td>
       <td class="n mute">${money(f.pvp)}</td>
       <td>
@@ -2353,7 +2349,7 @@ function card(m){
         <div class="specs">
           <span class="sp k">${m.col}</span>${m.specs.map(s=>`<span class="sp">${s}</span>`).join('')}
           <span class="sp">${m.filas.length} colorway${m.filas.length>1?'s':''} · ${m.talles.length} talle${m.talles.length>1?'s':''}</span>
-          ${porEncargo(m)?'<span class="sp pv">Pre venta</span>':(stk===0?'<span class="sp e">Sin stock</span>':'')}
+          ${porEncargo(m)?'':(stk===0?'<span class="sp e">Sin stock</span>':'')}
           ${pr?`<span class="promo sp-pr">−${pr.pct}%</span>`:''}
           ${q?`<span class="sp t">${q} u. en el pedido</span>`:''}
         </div>
@@ -2391,11 +2387,11 @@ function matriz(m){
         <small>PVP ${money(f.pvp)}</small></td>
       ${m.talles.map(t=>{const k=f.sku+'|'+t,st=f.stock[t],v=val(k);
         /* No mostramos cantidades: solo si hay, si queda poco, o si no hay. */
-        const cl=st===0?'no':st<POCO?'low':'ok';
+        const cl=porEncargo(m)?'ok':(st===0?'no':st<POCO?'low':'ok');
         /* Al mayorista solo le decimos si hay o no hay: la cantidad
            exacta es información nuestra. */
         return `<td class="cel ${cl}">
-          <span class="aviso">${porEncargo(m)?`<span class="stk pv">Pre venta</span>`:(st===0?`<span class="stk no">Sin stock</span>`:'')}</span>
+          <span class="aviso">${porEncargo(m)?'':(st===0?`<span class="stk no">Sin stock</span>`:'')}</span>
           <div class="stp ${v?'has':''}" id="sp-${esc(k)}">
             <button onclick="event.stopPropagation();paso('${esc(k)}',-1)"  aria-label="Restar">−</button>
             <input type="number" min="0" max="${st}" value="${v||''}" placeholder="0" ${st?'':'disabled'}
@@ -3716,7 +3712,7 @@ function vStock(){
   };
   l=[...l].sort(ord[oStk]||ord.modelo);
 
-  const cero=rows.filter(r=>r.s===0).length, bajo=rows.filter(r=>r.s>0&&r.s<POCO).length;
+  const vMay=rows.reduce((a,r)=>a+r.s*pmay(r.f),0),vList=rows.reduce((a,r)=>a+r.s*r.f.may,0),vPvp=rows.reduce((a,r)=>a+r.s*r.f.pvp,0),hayF=!!(fStkPanel||fStkCat||fStkCol||fStkEst),vFil=hayF?l.reduce((a,r)=>a+r.s*pmay(r.f),0):0,cero=rows.filter(r=>r.s===0).length, bajo=rows.filter(r=>r.s>0&&r.s<POCO).length;
   const cols=fStkCat?[...new Set(CAT.filter(m=>m.cat===fStkCat).map(m=>m.col))].sort()
                     :[...new Set(CAT.map(m=>m.col))].sort();
   $('view').innerHTML=`
@@ -3731,6 +3727,9 @@ function vStock(){
     <div class="kpi"><div class="k">Unidades totales</div><div class="v">${rows.reduce((a,r)=>a+r.s,0).toLocaleString('es-AR')}</div></div>
     <div class="kpi"><div class="k">Sin stock</div><div class="v ${cero?'e':''}">${cero}</div></div>
     <div class="kpi"><div class="k">Poca disponibilidad</div><div class="v ${bajo?'e':''}">${bajo}</div></div>
+    <div class="kpi"><div class="k">Stock valorizado</div>
+      <div class="v t">${money(vMay)}</div>
+      <div class="s">a PVP ${money(vPvp)}${vList!==vMay?` · sin promos ${money(vList)}`:''}${hayF?`<br>filtrado ${money(vFil)}`:''}</div></div>
   </div>
   <div class="bar filtros">
     <input id="qStk" placeholder="Buscar por SKU, modelo, colorway o talle" value="${esc(fStkPanel)}"
