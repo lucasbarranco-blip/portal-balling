@@ -1733,7 +1733,7 @@ const FIREBASE = {
 
 /* Versión del portal. El archivo v.txt del servidor tiene este mismo
    valor: si no coinciden, esta pestaña está corriendo código viejo. */
-const VERSION='2026-12-16b';
+const VERSION='2026-12-16c';
 let CFG=null, SYNC={estado:'local', ts:null, cola:null, causa:''};
 /* Prioridad: lo que se haya configurado desde la app manda sobre lo de fábrica */
 try{ CFG=JSON.parse(localStorage.getItem(LS+'-cfg')||'null'); }catch(e){}
@@ -1930,25 +1930,85 @@ async function guardarYa(){
   if(!conectado()){ SYNC.ts=d.ts; pintarSync('local'); return true; }
   try{
     const h=await conCabecera(); if(!h) throw new Error('tu sesión venció');
-    const r=await fetch(docURL(),{method:'PATCH',
-      headers:{...h,'Content-Type':'application/json'},
-      /* La marca v=2 es la llave: las reglas de la base solo aceptan
-         escrituras que la traigan. Una pestaña con el código viejo no la
-         manda, así que no puede pisar los pedidos de nadie. */
-      body:JSON.stringify({fields:{data:{stringValue:JSON.stringify(d)},
-        v:{integerValue:2}}})});
-    if(!r.ok){
-      const txt=await r.text();
-      if(r.status===401||r.status===403) throw new Error('la base rechazó el permiso');
-      throw new Error('la base respondió '+r.status+(txt?': '+txt.slice(0,90):''));
+    /* Escribir y CONFIRMAR. Que la base conteste 200 no alcanza: releemos
+       y comprobamos que el cambio esté. Si no está, reintentamos. Solo
+       decimos "guardado" cuando lo vimos escrito. */
+    let ultimo='';
+    for(let intento=1; intento<=3; intento++){
+      try{
+        const r=await fetch(docURL(),{method:'PATCH',
+          headers:{...h,'Content-Type':'application/json'},
+          /* La marca v=2 es la llave: las reglas de la base solo aceptan
+             escrituras que la traigan. */
+          body:JSON.stringify({fields:{data:{stringValue:JSON.stringify(d)},
+            v:{integerValue:2}}})});
+        if(!r.ok){
+          const txt=await r.text();
+          if(r.status===401||r.status===403) throw new Error('la base rechazó el permiso');
+          throw new Error('la base respondió '+r.status+(txt?': '+txt.slice(0,90):''));
+        }
+        const chk=await leerRemoto();
+        /* ts igual = es lo nuestro; ts mayor = otra pestaña escribió
+           después, y como ahora fusionamos, lo nuestro ya está adentro */
+        if(!chk || !chk.ts || chk.ts<d.ts) throw new Error('la base no confirmó el cambio');
+        SYNC.ts=d.ts; BASE=copia(d); marcarPendiente(false);
+        pintarSync('ok'); SYNC.causa=''; return true;
+      }catch(e){
+        ultimo = /fetch|network|Failed/i.test(String(e)) ? 'no hay internet' : String(e.message||e);
+        if(intento<3) await new Promise(r=>setTimeout(r, intento*1500));
+      }
     }
-    SYNC.ts=d.ts; BASE=copia(d); pintarSync('ok'); SYNC.causa=''; return true;
+    throw new Error(ultimo||'no se pudo escribir');
   }catch(e){
     pintarSync('error');
     SYNC.causa = /fetch|network|Failed/i.test(String(e)) ? 'no hay internet' : String(e.message||e);
+    marcarPendiente(true);
     return false;
   }
 }
+
+/* ── Red de seguridad ──────────────────────────────────────────────
+   Tres cosas que antes faltaban y hacían perder cambios sin avisar:
+   1. si una escritura falla, queda PENDIENTE y se reintenta sola;
+   2. no se puede cerrar la pestaña con algo sin guardar, sin aviso;
+   3. una pestaña abierta hace días corre código viejo y pisa lo que
+      cargan las demás: ahora mira la versión y se recarga sola. */
+let PEND=false;
+function marcarPendiente(v){
+  if(PEND===v) return;
+  PEND=v;
+  try{ localStorage.setItem(LS+'-pend', v?'1':''); }catch(e){}
+  pintarGuardar();
+}
+function pintarGuardar(){
+  const b=$('bGuardar'); if(!b || b.disabled) return;
+  b.className='und2'+(PEND?' ok pend':'');
+  b.textContent = PEND ? 'Sin guardar · reintentar'
+                       : (SYNC.ts?'Guardado '+hora(SYNC.ts):'Guardar');
+}
+/* reintento solo, mientras quede algo sin escribir */
+setInterval(()=>{ if(PEND && conectado() && navigator.onLine) guardarYa(); }, 20000);
+window.addEventListener('online', ()=>{ if(PEND) guardarYa(); });
+window.addEventListener('beforeunload', e=>{
+  if(PEND){ e.preventDefault(); e.returnValue='Hay cambios sin guardar.'; } });
+
+/* ── Centinela de versión ──
+   Compara el código que está corriendo con el que hay publicado. Si
+   quedó viejo, guarda lo pendiente y recarga: así no sobrevive ninguna
+   pestaña capaz de pisar el trabajo de otra. */
+let avisoVieja=false;
+async function mirarVersion(){
+  try{
+    const v=(await (await fetch('v.txt?t='+Date.now(),{cache:'no-store'})).text()).trim();
+    if(!v || v===VERSION) return;
+    if(PEND) await guardarYa();           // no recargamos encima de algo sin guardar
+    if(!PEND){ location.replace(location.pathname+'?v='+Date.now()); return; }
+    if(!avisoVieja){ avisoVieja=true;
+      toast('Hay una versión nueva del portal y quedaron cambios sin guardar. Tocá Guardar y recargá.'); }
+  }catch(e){}
+}
+setInterval(mirarVersion, 60000);
+window.addEventListener('focus', ()=>{ if(PEND) guardarYa(); mirarVersion(); });
 
 /* Lee el estado de la nube sin aplicarlo. Lo usamos para confirmar que
    un pedido quedó realmente escrito antes de dar por buena la operación. */
@@ -2232,6 +2292,9 @@ async function abrir(){
   await cargarTodo();
   if(S.rol!=='admin') cargarCart();
   ir(tab);
+  try{ PEND = !!localStorage.getItem(LS+'-pend'); }catch(e){}
+  if(PEND) guardarYa();          // quedó algo sin escribir de la vez pasada
+  mirarVersion();
 }
 
 /* ── Vista del comprador: SOLO Catálogo, Mi pedido, Historial ── */
@@ -3802,8 +3865,8 @@ function vStock(){
       <button class="und2" onclick="abrirAlta()">+ Nuevo producto</button>
       <button class="und2" onclick="abrirStk()">Carga masiva</button>
       <button class="und2" onclick="bajarStock()">Descargar planilla</button>
-      <button class="und2${SYNC.cola?' ok pend':''}" id="bGuardar" onclick="guardarAhora(this)"
-        title="Escribe los cambios en la base ahora mismo">${SYNC.cola?'Guardar cambios':(SYNC.ts?'Guardado '+hora(SYNC.ts):'Guardar')}</button>
+      <button class="und2${(SYNC.cola||PEND)?' ok pend':''}" id="bGuardar" onclick="guardarAhora(this)"
+        title="Escribe los cambios en la base ahora mismo">${PEND?'Sin guardar · reintentar':(SYNC.cola?'Guardar cambios':(SYNC.ts?'Guardado '+hora(SYNC.ts):'Guardar'))}</button>
     </div></div>
   <div class="kpis">
     <div class="kpi"><div class="k">SKUs · talle</div><div class="v">${rows.length}</div></div>
