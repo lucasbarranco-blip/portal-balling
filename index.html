@@ -349,6 +349,9 @@ tfoot td.l{text-align:left;font-size:10px;letter-spacing:.12em;text-transform:up
 .kpi .v{font-family:'Instrument Sans';font-weight:600;font-size:21px;margin-top:9px}
 .kpi .v.e{color:var(--ember)} .kpi .v.t{color:var(--teal)}
 .kpi .s{font:500 10px/1.4 'Instrument Sans';color:var(--mute);margin-top:5px}
+/* el boton de guardar avisa, con el punto, cuando queda algo sin escribir */
+.und2.pend::before{content:'';display:inline-block;width:6px;height:6px;border-radius:50%;
+  background:currentColor;margin-right:6px;vertical-align:middle}
 .panel{background:var(--card);border:1px solid var(--line);overflow-x:auto}
 .panel table{min-width:0}
 .panel td{text-align:left;padding:11px 14px;border-bottom:1px solid var(--line-2)}
@@ -1730,7 +1733,7 @@ const FIREBASE = {
 
 /* Versión del portal. El archivo v.txt del servidor tiene este mismo
    valor: si no coinciden, esta pestaña está corriendo código viejo. */
-const VERSION='2026-12-16a';
+const VERSION='2026-12-16b';
 let CFG=null, SYNC={estado:'local', ts:null, cola:null, causa:''};
 /* Prioridad: lo que se haya configurado desde la app manda sobre lo de fábrica */
 try{ CFG=JSON.parse(localStorage.getItem(LS+'-cfg')||'null'); }catch(e){}
@@ -1807,6 +1810,28 @@ function guardar(){
   clearTimeout(SYNC.cola);
   SYNC.cola=setTimeout(guardarYa,900);
   pintarSync('guardando');
+  const b=$('bGuardar');
+  if(b && !b.disabled){ b.className='und2 ok pend'; b.textContent='Guardar cambios'; }
+}
+
+/* ── Guardar a mano ───────────────────────────────────────────────
+   El portal guarda solo, pero escribir stock a ojo pone nervioso a
+   cualquiera. Este botón fuerza la escritura ya, espera la respuesta
+   de la base y recién entonces dice que quedó: no avisa antes. */
+async function guardarAhora(b){
+  clearTimeout(SYNC.cola);
+  b=b||$('bGuardar');
+  if(b){ b.disabled=true; b.className='und2'; b.textContent='Guardando…'; }
+  const ok=await guardarYa();
+  if(b){
+    b.disabled=false;
+    b.className='und2'+(ok?'':' ok pend');
+    b.textContent = ok ? 'Guardado '+hora(SYNC.ts) : 'No se guardó · reintentar';
+    if(ok) setTimeout(()=>{ const x=$('bGuardar');
+      if(x && !x.classList.contains('pend')) x.textContent='Guardado '+hora(SYNC.ts); },3000);
+  }
+  toast(ok ? 'Guardado en la base · '+hora(SYNC.ts)
+           : 'No se pudo guardar: '+(SYNC.causa||'reintentá en unos segundos'));
 }
 
 /* ── Fusionar pedidos antes de escribir ───────────────────────────
@@ -3774,9 +3799,11 @@ function vStock(){
   $('view').innerHTML=`
   <div class="title"><div><div class="eb">Inventario</div><h1 class="wide">Stock</h1></div>
     <div class="tacc">
-      <button class="und2 ok" onclick="abrirAlta()">+ Nuevo producto</button>
+      <button class="und2" onclick="abrirAlta()">+ Nuevo producto</button>
       <button class="und2" onclick="abrirStk()">Carga masiva</button>
       <button class="und2" onclick="bajarStock()">Descargar planilla</button>
+      <button class="und2${SYNC.cola?' ok pend':''}" id="bGuardar" onclick="guardarAhora(this)"
+        title="Escribe los cambios en la base ahora mismo">${SYNC.cola?'Guardar cambios':(SYNC.ts?'Guardado '+hora(SYNC.ts):'Guardar')}</button>
     </div></div>
   <div class="kpis">
     <div class="kpi"><div class="k">SKUs · talle</div><div class="v">${rows.length}</div></div>
