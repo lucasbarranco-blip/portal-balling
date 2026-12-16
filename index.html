@@ -1733,7 +1733,7 @@ const FIREBASE = {
 
 /* Versión del portal. El archivo v.txt del servidor tiene este mismo
    valor: si no coinciden, esta pestaña está corriendo código viejo. */
-const VERSION='2026-12-16c';
+const VERSION='2026-12-16d';
 let CFG=null, SYNC={estado:'local', ts:null, cola:null, causa:''};
 /* Prioridad: lo que se haya configurado desde la app manda sobre lo de fábrica */
 try{ CFG=JSON.parse(localStorage.getItem(LS+'-cfg')||'null'); }catch(e){}
@@ -1938,10 +1938,10 @@ async function guardarYa(){
       try{
         const r=await fetch(docURL(),{method:'PATCH',
           headers:{...h,'Content-Type':'application/json'},
-          /* La marca v=2 es la llave: las reglas de la base solo aceptan
+          /* La marca v=3 es la llave: las reglas de la base solo aceptan
              escrituras que la traigan. */
           body:JSON.stringify({fields:{data:{stringValue:JSON.stringify(d)},
-            v:{integerValue:2}}})});
+            v:{integerValue:3}}})});
         if(!r.ok){
           const txt=await r.text();
           if(r.status===401||r.status===403) throw new Error('la base rechazó el permiso');
@@ -2936,7 +2936,7 @@ async function escribirPedido(p){
     const h=await conCabecera(); if(!h) return {ok:false, causa:'tu sesión venció'};
     const r=await fetch(pedURL(idPed(p)),{method:'PATCH',
       headers:{...h,'Content-Type':'application/json'},
-      body:JSON.stringify({fields:{data:{stringValue:JSON.stringify(p)},v:{integerValue:2}}})});
+      body:JSON.stringify({fields:{data:{stringValue:JSON.stringify(p)},v:{integerValue:3}}})});
     if(r.ok) return {ok:true};
     if(r.status===401||r.status===403) return {ok:false, causa:'la base rechazó el permiso'};
     return {ok:false, causa:'la base respondió '+r.status};
