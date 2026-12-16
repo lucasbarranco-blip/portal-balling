@@ -1730,7 +1730,7 @@ const FIREBASE = {
 
 /* Versión del portal. El archivo v.txt del servidor tiene este mismo
    valor: si no coinciden, esta pestaña está corriendo código viejo. */
-const VERSION='2026-12-15a';
+const VERSION='2026-12-16a';
 let CFG=null, SYNC={estado:'local', ts:null, cola:null, causa:''};
 /* Prioridad: lo que se haya configurado desde la app manda sobre lo de fábrica */
 try{ CFG=JSON.parse(localStorage.getItem(LS+'-cfg')||'null'); }catch(e){}
@@ -1793,6 +1793,7 @@ function aplicar(d){
   if(Array.isArray(d.pedidos) && !PED.length) PED=d.pedidos;
   if(Array.isArray(d.promos)) PROMOS=d.promos;
   SYNC.ts=d.ts||null;
+  BASE=snapshot();   // referencia para saber, al guardar, qué cambió acá
 }
 
 /* Después de cargar el estado, los pedidos se traen aparte. */
@@ -1830,20 +1831,75 @@ function fusionarPedidos(remotos, locales){
   return [...mapa.values()].sort((x,y)=>(y.n||0)-(x.n||0));
 }
 
+/* ── Fusionar TODO el estado, no solo los pedidos ─────────────────
+   Mismo problema que teníamos con los pedidos: el estado entero vive en
+   un documento, así que una pestaña abierta desde ayer, al guardar
+   cualquier cosa, escribía su copia vieja encima y borraba el stock que
+   se acababa de cargar en otra. Ahora, antes de escribir, partimos de lo
+   que hay en la nube y le aplicamos solo lo que cambió en ESTA pestaña.
+   BASE es el estado tal como estaba la última vez que sincronizamos. */
+let BASE=null;
+const copia=o=>o?JSON.parse(JSON.stringify(o)):null;
+const igual=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+/* mapas clave→valor: stock, precios, preciosSku, skus */
+function fusionarMapa(rem, base, loc){
+  const out={...(rem||{})}, b=base||{}, l=loc||{};
+  for(const k in l) if(!igual(l[k], b[k])) out[k]=l[k];   // lo cambié acá
+  for(const k in b) if(!(k in l)) delete out[k];          // lo borré acá
+  return out;
+}
+/* listas de objetos con id: promos, productos nuevos */
+function fusionarLista(rem, base, loc, id){
+  const out=new Map((rem||[]).map(x=>[x[id],x]));
+  const b=new Map((base||[]).map(x=>[x[id],x]));
+  const l=new Map((loc||[]).map(x=>[x[id],x]));
+  l.forEach((v,k)=>{ if(!igual(v, b.get(k))) out.set(k,v); });
+  b.forEach((v,k)=>{ if(!l.has(k)) out.delete(k); });
+  return [...out.values()];
+}
+/* lista de ids sueltos: borrados */
+function fusionarIds(rem, base, loc){
+  const out=new Set(rem||[]), b=base||[], l=loc||[];
+  l.forEach(x=>{ if(!b.includes(x)) out.add(x); });
+  b.forEach(x=>{ if(!l.includes(x)) out.delete(x); });
+  return [...out];
+}
+function fusionarEstado(rem, base, loc){
+  if(!rem) return loc;
+  return {...loc,
+    stock:      fusionarMapa(rem.stock,      base&&base.stock,      loc.stock),
+    precios:    fusionarMapa(rem.precios,    base&&base.precios,    loc.precios),
+    preciosSku: fusionarMapa(rem.preciosSku, base&&base.preciosSku, loc.preciosSku),
+    skus:       fusionarMapa(rem.skus,       base&&base.skus,       loc.skus),
+    promos:     fusionarLista(rem.promos,    base&&base.promos,     loc.promos, 'id'),
+    extra:      fusionarLista(rem.extra,     base&&base.extra,      loc.extra,  'id'),
+    borrados:   fusionarIds(rem.borrados,    base&&base.borrados,   loc.borrados)};
+}
+
 let PEDPREV=null;
 const PEDLOCAL=()=>PEDPREV||PED;
 async function guardarYa(){
   PEDPREV=PED.slice();
-  /* releemos y fusionamos para no pisar pedidos de otras pestañas */
+  /* releemos y fusionamos para no pisar lo de otras pestañas */
+  let remoto=null;
   if(conectado()){
-    const remoto=await leerRemoto();
+    remoto=await leerRemoto();
     if(remoto){
       PED.length=0;
       fusionarPedidos(remoto.pedidos, JSON.parse(JSON.stringify(PEDLOCAL()))).forEach(p=>PED.push(p));
     }
   }
   PEDPREV=null;
-  const d=snapshot();
+  let d=snapshot();
+  if(remoto){
+    const antes=JSON.stringify(d.stock);
+    d=fusionarEstado(remoto, BASE||copia(remoto), d);
+    d.ts=new Date().toISOString();
+    aplicar(d);                       // dejamos la memoria igual a lo que vamos a escribir
+    /* si otra pestaña tocó el stock, repintamos la tabla para que el
+       representante vea los números de verdad y no los suyos viejos */
+    if(tab==='stock' && JSON.stringify(d.stock)!==antes) vStock();
+  }
   try{ localStorage.setItem(LS+'-data',JSON.stringify(d)); }catch(e){}
   /* sin base configurada el guardado local es el único que hay, y vale */
   if(!conectado()){ SYNC.ts=d.ts; pintarSync('local'); return true; }
@@ -1861,7 +1917,7 @@ async function guardarYa(){
       if(r.status===401||r.status===403) throw new Error('la base rechazó el permiso');
       throw new Error('la base respondió '+r.status+(txt?': '+txt.slice(0,90):''));
     }
-    SYNC.ts=d.ts; pintarSync('ok'); SYNC.causa=''; return true;
+    SYNC.ts=d.ts; BASE=copia(d); pintarSync('ok'); SYNC.causa=''; return true;
   }catch(e){
     pintarSync('error');
     SYNC.causa = /fetch|network|Failed/i.test(String(e)) ? 'no hay internet' : String(e.message||e);
