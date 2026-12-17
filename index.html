@@ -1542,8 +1542,14 @@ function guardarCart(){ if(!cartListo) return;
 function cargarCart(){
   try{ const c=JSON.parse(localStorage.getItem(claveCart())||'null');
        cart = (c && typeof c==='object') ? c : {}; }catch(e){ cart={}; }
-  /* sacamos lo que ya no exista o se haya quedado sin stock */
-  for(const k in cart){ const r=find(k); if(!r || !r.f.stock[r.t]) delete cart[k]; }
+  /* sacamos lo que ya no exista o se haya quedado sin stock, y recortamos
+     lo que quedó por encima de lo que hay */
+  for(const k in cart){
+    const r=find(k);
+    if(!r || !r.f.stock[r.t]){ delete cart[k]; continue; }
+    const s=r.f.stock[r.t];
+    if(cart[k]>s) cart[k]=s;
+  }
   cartListo=true;
 }
 function olvidarCart(){ cartListo=true; try{ localStorage.removeItem(claveCart()); }catch(e){} }
@@ -1733,7 +1739,7 @@ const FIREBASE = {
 
 /* Versión del portal. El archivo v.txt del servidor tiene este mismo
    valor: si no coinciden, esta pestaña está corriendo código viejo. */
-const VERSION='2026-12-16d';
+const VERSION='2026-12-17a';
 let CFG=null, SYNC={estado:'local', ts:null, cola:null, causa:''};
 /* Prioridad: lo que se haya configurado desde la app manda sobre lo de fábrica */
 try{ CFG=JSON.parse(localStorage.getItem(LS+'-cfg')||'null'); }catch(e){}
@@ -2601,7 +2607,10 @@ function paso(k,d){
 }
 /* Los bolsos se venden por encargo: el mayorista pide lo que necesita y
    la compra se hace después, así que no los limitamos por stock. */
-const porEncargo=m=>m.cat==='bolsos';
+/* Preventa desactivada: TODO el catálogo respeta el stock que carga el
+   representante. Para volver a abrir una categoría sin tope, devolver acá
+   m.cat==='<categoria>'. */
+const porEncargo=m=>false;
 
 function setq(k,el){
   const {m,f,t}=find(k); let n=parseInt(el.value||0,10); if(isNaN(n)||n<0)n=0;
@@ -2984,6 +2993,29 @@ async function enviar(){
     }
 
     toast('Enviando el pedido…');
+
+    /* 0.b El stock manda. Si algo se vendió o lo bajó el representante
+       mientras el mayorista armaba el pedido, no mandamos de más:
+       recortamos, se lo mostramos y que vuelva a confirmar. */
+    const recorte=[];
+    for(const k in carrito){
+      const r=find(k);
+      if(!r){ delete carrito[k]; continue; }
+      const s=r.f.stock[r.t]||0;
+      if(carrito[k]>s){
+        recorte.push(r.f.sku+' '+r.t+': '+carrito[k]+' → '+s);
+        if(s>0) carrito[k]=s; else delete carrito[k];
+      }
+    }
+    if(recorte.length){
+      Object.keys(cart).forEach(k=>delete cart[k]);
+      Object.assign(cart, carrito); draft={}; guardarCart();
+      nav(); ir('pedido');
+      falloPedido('cambió el stock mientras armabas el pedido',
+        'Ajustamos las cantidades a lo que hay (' + recorte.join(' · ') +
+        '). Revisalo y volvé a enviar.');
+      return;
+    }
 
     /* 1. ponernos al día con la nube antes de numerar */
     const alDia=await traerPedidos();
